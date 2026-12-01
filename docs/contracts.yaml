@@ -1,0 +1,29 @@
+openapi: 3.0.3
+info:
+  title: ClaimShield AI PoC API
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      responses:
+        '200': {description: Service health}
+  /api/v1/transactions/evaluate:
+    post:
+      summary: Evaluate synthetic EDI 837 payload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [edi]
+              properties:
+                edi: {type: string}
+                tenantId: {type: string, default: demo-payer}
+                priorClaimIds: {type: array, items: {type: string}}
+      responses:
+        '200':
+          description: Validation, risk, decision and demonstration digest
+          content:
+            application/json:
+              schema: {type: object}

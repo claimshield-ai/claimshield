@@ -1,0 +1,44 @@
+services:
+  # Python risk engine (FastAPI) - dashboard on http://localhost:5173
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      CLAIMSHIELD_DEMO_SIGNING_SECRET: "DEMO-ONLY-REPLACE-IN-NON-DEMO"
+      CLAIMSHIELD_SAMPLES_DIR: /samples
+    volumes:
+      - ./samples:/samples:ro
+  dashboard:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      API_PROXY_TARGET: http://api:8000
+    depends_on:
+      - api
+
+  # Go risk engine (same API contract) - dashboard on http://localhost:5174
+  api-go:
+    build:
+      context: .
+      dockerfile: go-risk/Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      CLAIMSHIELD_SAMPLES_DIR: /samples
+      CLAIMSHIELD_ADDR: 0.0.0.0:8001
+    volumes:
+      - ./samples:/samples:ro
+  dashboard-go:
+    build:
+      context: ./frontend
+    ports:
+      - "5174:5173"
+    environment:
+      API_PROXY_TARGET: http://api-go:8001
+    depends_on:
+      - api-go

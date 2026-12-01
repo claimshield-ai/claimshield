@@ -1,0 +1,1 @@
+{"tenantId":"demo-payer","eventType":"API_ACCESS","timestamp":"2026-10-10T12:00:00Z","principalId":"synthetic-service-account","resourceId":"claims-api","attributes":{"claimId":"CLAIM0001","apiCallCount":150,"unusualRegion":true,"failedLogins":6}}

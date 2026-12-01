@@ -1,0 +1,9 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY python-risk/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY python-risk/ .
+COPY samples/ /samples/
+ENV CLAIMSHIELD_SAMPLES_DIR=/samples
+# api.py resolves sample at /samples relative to /app parent
+CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
