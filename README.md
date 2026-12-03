@@ -67,12 +67,13 @@ See [docs/ARCHITECTURE_AND_VALIDATIONS.md](docs/ARCHITECTURE_AND_VALIDATIONS.md)
 
 ### Included
 - .NET 10 optional API gateway, Python FastAPI EDI validator and cloud investigation engine
+- Go engine with the same API and identical results
 - React dashboard with three selectable guided scenarios
 - Synthetic EDI 837 and cloud event samples
 - Canonical telemetry, tenant-and-claim correlation, explainable deterministic scoring
-- Merkle-root/HMAC demo evidence, tamper-detection endpoint, what-if preview
+- Ed25519-signed, hash-chained Merkle evidence bundles, offline verifier, tamper-detection endpoint, what-if preview
 - Azure SQL migration and service documentation
-- Automated tests
+- Automated tests for both engines
 
 ### Test
 ```bash
@@ -224,3 +225,15 @@ See `CMS_837P_COMPANION_GUIDE_UPDATE.md` for the August 2026 v10.0 selected rule
 
 ## Client-readiness fixes (November 2026)
 See [SIX_CLIENT_READINESS_FIXES.md](SIX_CLIENT_READINESS_FIXES.md) for corrected duplicate scenarios, React edit state, Ed25519 offline evidence verification, bundle hash chaining, .NET gateway routes, and claim/incident identity linking.
+
+
+## Contributing
+Commits to this repository should be signed so GitHub shows them as **Verified**. To set this up with an SSH key:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/<your-signing-key>.pub
+git config --global commit.gpgsign true
+```
+
+Add the same public key on GitHub under **Settings → SSH and GPG keys → New SSH key**, with key type **Signing Key**. Your `user.email` must be an email verified on your GitHub account (your `@users.noreply.github.com` address works).
