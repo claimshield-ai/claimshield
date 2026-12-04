@@ -221,3 +221,28 @@ func (b *body) dict(field string) risk.M {
 	}
 	return m
 }
+
+// literal reads a `Literal[...]` string field with a default.
+func (b *body) literal(field, def string, allowed ...string) string {
+	v, present := b.fields[field]
+	if !present {
+		return def
+	}
+	if s, ok := v.(string); ok {
+		for _, a := range allowed {
+			if s == a {
+				return s
+			}
+		}
+	}
+	quoted := make([]string, len(allowed))
+	for i, a := range allowed {
+		quoted[i] = "'" + a + "'"
+	}
+	msg := "Input should be " + quoted[0]
+	if n := len(quoted); n > 1 {
+		msg = "Input should be " + strings.Join(quoted[:n-1], ", ") + " or " + quoted[n-1]
+	}
+	b.fail(field, "literal_error", msg)
+	return def
+}

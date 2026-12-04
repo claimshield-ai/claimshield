@@ -58,6 +58,11 @@ env/
 *.bundle.json
 evidence-export/
 
+# Duplicate registry (SQLite) created by the engines
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
 # Logs and temporary files
 *.log
 *.tmp

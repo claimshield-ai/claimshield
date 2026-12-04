@@ -1,8 +1,10 @@
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
+from typing import Literal
 from engine import evaluate
 from compliance import assess_837
 from workflow import process_batch
+from dedup import Registry
 from investigation import normalize_event, correlate, counterfactual, make_bundle, verify_bundle, bundle_hash
 from pathlib import Path
 import copy
@@ -93,15 +95,40 @@ class WorkflowRequest(BaseModel):
     maxCharge: float | None = Field(default=None, ge=0)
     priorClaimIds: list[str] = Field(default_factory=list)
     simulateHandoff: bool = False
+    tenantId: str = 'demo-payer'
+    # off: no registry access. check: flag duplicates only. record: flag duplicates and,
+    # if the file is not rejected, store it so later copies are caught.
+    duplicateCheck: Literal['off', 'check', 'record'] = 'off'
+
+_REGISTRY = None
+_REGISTRY_LOCK = threading.Lock()
+
+def duplicate_registry() -> Registry:
+    """Opened on first use, so requests with duplicateCheck 'off' never touch the disk."""
+    global _REGISTRY
+    with _REGISTRY_LOCK:
+        if _REGISTRY is None:
+            _REGISTRY = Registry(os.environ.get('CLAIMSHIELD_DEDUP_DB', 'claimshield-dedup.sqlite'))
+        return _REGISTRY
 
 @app.post('/api/v1/workflow/837/process')
 def workflow_process(request: WorkflowRequest):
     if request.claimType not in (None, '837P', '837I'):
         raise HTTPException(422, 'Current workflow supports 837P and 837I; dental is not implemented')
+    args = (request.edi, request.claimType, request.serviceDate, request.payerProfile,
+            request.maxCharge, request.priorClaimIds, request.simulateHandoff)
     try:
-        return process_batch(request.edi, request.claimType, request.serviceDate,
-                             request.payerProfile, request.maxCharge,
-                             request.priorClaimIds, request.simulateHandoff)
+        if request.duplicateCheck == 'off':
+            return process_batch(*args)
+        write = request.duplicateCheck == 'record'
+        with duplicate_registry().session(request.tenantId, write=write) as session:
+            result = process_batch(*args, duplicate_lookup=session)
+            check = result['duplicateCheck']
+            check['mode'] = request.duplicateCheck
+            if write and result['decision']['action'] != 'REJECT':
+                session.record(check['interchange'], result['payloadSha256'], result['claims'])
+                check['recorded'] = True
+            return result
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 

@@ -43,7 +43,8 @@ export function locateFinding(finding, segments) {
   const scoped = segments.filter(s => (!finding.claimIndex || s.claimIndex === claim) && (!finding.lineIndex || s.lineIndex === line));
   const id = String(finding.ruleId || '').toUpperCase();
   const message = String(finding.message || '').toUpperCase();
-  const tag = id.includes('DUPLICATE') || id.includes('CLAIM.') || id.includes('CLM') ? 'CLM'
+  const tag = id.includes('DUPLICATE.INTERCHANGE') ? 'ISA'
+    : id.includes('DUPLICATE') || id.includes('CLAIM.')|| id.includes('CLM') ? 'CLM'
     : id.includes('LX') ? 'LX' : id.includes('SV1') ? 'SV1'
     : id.includes('SV2') ? 'SV2' : id.includes('DTP') ? 'DTP' : id.includes('NDC') ? 'LIN'
     : (message.match(/\b(ISA|IEA|GS|GE|ST|SE|BHT|NM1|SBR|CLM|LX|SV1|SV2|DTP|HI|LIN|CTP|REF|N4)\b/) || [])[1];

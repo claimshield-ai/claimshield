@@ -20,3 +20,5 @@ nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}nav button{background:#e
 .finding-locatable{cursor:pointer}
 .finding-locatable:hover,.finding-active{background:#ffedd5;border-left-color:#c2410c;outline:1px solid #fdba74}
 .finding-locatable:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+
+.dup-box{margin:12px 0;padding:12px;border-radius:8px;border:1px solid}.dup-box p{margin:4px 0 0;font-size:13px}.dup-found{background:#fff1f2;border-color:#fda4af;color:#9f1239}.dup-clear{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}

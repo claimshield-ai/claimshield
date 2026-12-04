@@ -6,6 +6,7 @@ from compliance import assess_837
 from demo_rules import evaluate_demo_rules
 from cms_837i_cgs import evaluate_cms_837i
 from cms_837p_cgs import evaluate_cms_837p
+from dedup import claim_fingerprints, interchange_key, REPLACEMENT_CODES
 
 STAGES = ('Original Claim Received', 'HIPAA Preflight (SNIP categories 1–5)',
           'Extended Checks (SNIP categories 6–7)', 'Business Rules Applied',
@@ -14,8 +15,12 @@ STAGES = ('Original Claim Received', 'HIPAA Preflight (SNIP categories 1–5)',
 
 def process_batch(edi: str, claim_type: str | None = None, service_date: str | None = None,
                   payer_profile: str = 'generic', max_charge: float | None = None,
-                  prior_claim_ids: list[str] | None = None, simulate_handoff: bool = False):
+                  prior_claim_ids: list[str] | None = None, simulate_handoff: bool = False,
+                  duplicate_lookup=None):
     """Return structured preflight, claim/line findings, event trail and demo mapping.
+
+    duplicate_lookup, when given, is a dedup.Session: the file is checked against
+    previously received interchanges and claim fingerprints.
 
     Does NOT produce standards-compliant 999/TA1/277CA or send claims to a payer.
     """
@@ -81,6 +86,43 @@ def process_batch(edi: str, claim_type: str | None = None, service_date: str | N
                 add_line('LINE.CHARGE','FAIL','Missing or invalid line charge')
         if total is not None and valid_lines and claim['lines'] and total != sum_lines:
             add_claim('CLAIM.LINE_TOTAL','FAIL','CLM02 does not equal sum of service line charges')
+    fingerprints = claim_fingerprints(edi, kind)
+    for claim, fp in zip(claims, fingerprints):
+        claim['fingerprint'] = fp['fingerprint']
+    duplicate_check = {'mode': 'off'}
+    duplicate_findings = []
+    if duplicate_lookup is not None:
+        key = interchange_key(edi)
+        seen = duplicate_lookup.interchange_seen(key) if key else False
+        if key is None:
+            duplicate_findings.append({'ruleId':'X12.DUPLICATE.INTERCHANGE','status':'NOT_EVALUATED',
+                                       'message':'No ISA13 control number; interchange duplicate check not applied'})
+        elif seen:
+            duplicate_findings.append({'ruleId':'X12.DUPLICATE.INTERCHANGE','status':'FAIL',
+                                       'message':f"Interchange already received: sender {key['senderId']}, receiver {key['receiverId']}, ISA13 {key['controlNumber']}"})
+        else:
+            duplicate_findings.append({'ruleId':'X12.DUPLICATE.INTERCHANGE','status':'PASS',
+                                       'message':'Interchange control number not previously received'})
+        prior_claims = duplicate_lookup.prior_claims([fp['fingerprint'] for fp in fingerprints])
+        first_in_file, duplicates = {}, 0
+        for claim, fp in zip(claims, fingerprints):
+            fingerprint = fp['fingerprint']
+            if fp['frequencyCode'] in REPLACEMENT_CODES:
+                claim['findings'].append({'ruleId':'CLAIM.DUPLICATE.EXACT','status':'NOT_EVALUATED',
+                                          'message':f"Frequency code {fp['frequencyCode']} (replacement or void); duplicate check not applied"})
+            elif fingerprint in prior_claims:
+                duplicates += 1
+                match = prior_claims[fingerprint]
+                claim['findings'].append({'ruleId':'CLAIM.DUPLICATE.EXACT','status':'FAIL',
+                                          'message':f"Exact duplicate of claim {match['claimId']} already received in interchange {match['controlNumber']}"})
+            elif fingerprint in first_in_file:
+                duplicates += 1
+                earlier = first_in_file[fingerprint]
+                claim['findings'].append({'ruleId':'CLAIM.DUPLICATE.EXACT','status':'FAIL',
+                                          'message':f"Exact duplicate of claim {earlier['claimId']} (claim {earlier['claimIndex']}) earlier in this file"})
+            first_in_file.setdefault(fingerprint, claim)
+        duplicate_check = {'mode': 'check', 'interchange': key, 'duplicateInterchange': seen,
+                           'duplicateClaims': duplicates, 'recorded': False}
     failed = demo_checks['status'] == 'FAIL' or preflight['status'] == 'FAIL' or any(f['status']=='FAIL' for c in claims for f in c['findings']) or any(f['status']=='FAIL' for c in claims for l in c['lines'] for f in l['findings'])
     # Consolidate all executed checks into one traceable decision; never confuse
     # a basic transaction scorer with the full workflow validation result.
@@ -98,6 +140,7 @@ def process_batch(edi: str, claim_type: str | None = None, service_date: str | N
     collect(demo_checks.get('findings', []), 'INTERCHANGE')
     if cms_checks: collect(cms_checks.get('findings', []), 'INTERCHANGE')
     if cms_p_checks: collect(cms_p_checks.get('findings', []), 'INTERCHANGE')
+    collect(duplicate_findings, 'INTERCHANGE')
     for c in claims:
         for f in c['findings']:
             collect([dict(f, claimIndex=c['claimIndex'], claimId=c['claimId'])], 'CLAIM')
@@ -138,7 +181,7 @@ def process_batch(edi: str, claim_type: str | None = None, service_date: str | N
     return {'workflowVersion':'claimshield-edifecs-inspired-poc-0.3', 'claimType':kind,
             'status':'REJECTED_PREFLIGHT' if failed else 'PREFLIGHT_PASS_INCOMPLETE',
             'payloadSha256':sha256(edi.encode()).hexdigest(), 'validation':validation, 'decision':decision, 'findings':findings, 'preflight':preflight, 'demoSnipChecks':demo_checks, 'cms837iCompanionChecks':cms_checks, 'cms837pCompanionChecks':cms_p_checks,
-            'claims':claims, 'mappedClaims':mapped, 'events':events,
+            'claims':claims, 'mappedClaims':mapped, 'events':events, 'duplicateCheck':duplicate_check,
             'acknowledgements':{'TA1':'NOT_GENERATED','999':'NOT_GENERATED','277CA':'NOT_GENERATED',
                                 'recommendation':'Investigate validation errors and generate standards-conformant acknowledgements using a certified EDI component'},
             'notice':'Independent demo inspired by common EDI workflow patterns. Selected SNIP-like relational and situational rules execute; not affiliated with Edifecs, not licensed TR3 or certified SNIP 1–7, no actual adjudication.'}

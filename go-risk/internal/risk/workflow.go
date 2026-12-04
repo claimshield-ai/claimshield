@@ -44,8 +44,9 @@ func strOrNil(p *string) any {
 func strPtr(s string) *string { return &s }
 
 // ProcessBatch mirrors process_batch. Empty claimType/serviceDate mean None and
-// a nil maxCharge means no threshold.
-func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *float64, priorClaimIDs []string, simulateHandoff bool) (M, error) {
+// a nil maxCharge means no threshold. A nil duplicates lookup disables the
+// duplicate checks (duplicateCheck "off").
+func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *float64, priorClaimIDs []string, simulateHandoff bool, duplicates DuplicateLookup) (M, error) {
 	if runeLen(edi) > 2_000_000 {
 		return nil, ErrPayloadTooLarge
 	}
@@ -168,6 +169,15 @@ func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *f
 			addClaim("CLAIM.LINE_TOTAL", "FAIL", "CLM02 does not equal sum of service line charges")
 		}
 	}
+	fingerprints := ClaimFingerprints(edi, kind)
+	duplicateCheck := M{"mode": "off"}
+	var dupFindings []any
+	if duplicates != nil {
+		var err error
+		if dupFindings, duplicateCheck, err = duplicateFindings(edi, claims, fingerprints, duplicates); err != nil {
+			return nil, err
+		}
+	}
 	// Consolidate all executed checks into one traceable decision; never confuse
 	// a basic transaction scorer with the full workflow validation result.
 	findings := []any{}
@@ -200,6 +210,7 @@ func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *f
 	if len(cmsP) > 0 {
 		collect(listOf(cmsP["findings"]), "INTERCHANGE", nil)
 	}
+	collect(dupFindings, "INTERCHANGE", nil)
 	for _, c := range claims {
 		collect(c.findings, "CLAIM", M{"claimIndex": c.claimIndex, "claimId": c.claimID})
 		for _, l := range c.lines {
@@ -277,14 +288,18 @@ func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *f
 		M{"stage": workflowStages[6], "status": pick(failed, "REQUIRES_CORRECTION", "PREFLIGHT_COMPLETE")},
 	)
 	claimsOut := []any{}
-	for _, c := range claims {
+	for i, c := range claims {
 		lines := []any{}
 		for _, l := range c.lines {
 			lines = append(lines, M{"lineIndex": l.lineIndex, "lx": strOrNil(l.lx), "segment": strOrNil(l.segment),
 				"charge": strOrNil(l.charge), "findings": l.findings})
 		}
-		claimsOut = append(claimsOut, M{"claimIndex": c.claimIndex, "claimId": c.claimID, "charge": c.charge,
-			"lines": lines, "findings": c.findings})
+		claim := M{"claimIndex": c.claimIndex, "claimId": c.claimID, "charge": c.charge,
+			"lines": lines, "findings": c.findings}
+		if i < len(fingerprints) {
+			claim["fingerprint"] = fingerprints[i].Fingerprint
+		}
+		claimsOut = append(claimsOut, claim)
 	}
 	var cmsIOut, cmsPOut any
 	if cmsI != nil {
@@ -297,7 +312,7 @@ func ProcessBatch(edi, claimType, serviceDate, payerProfile string, maxCharge *f
 		"status":        pick(failed, "REJECTED_PREFLIGHT", "PREFLIGHT_PASS_INCOMPLETE"),
 		"payloadSha256": sha256Hex([]byte(edi)), "validation": validation, "decision": decision, "findings": findings,
 		"preflight": preflight, "demoSnipChecks": demoChecks, "cms837iCompanionChecks": cmsIOut, "cms837pCompanionChecks": cmsPOut,
-		"claims": claimsOut, "mappedClaims": mapped, "events": events,
+		"claims": claimsOut, "mappedClaims": mapped, "events": events, "duplicateCheck": duplicateCheck,
 		"acknowledgements": M{"TA1": "NOT_GENERATED", "999": "NOT_GENERATED", "277CA": "NOT_GENERATED",
 			"recommendation": "Investigate validation errors and generate standards-conformant acknowledgements using a certified EDI component"},
 		"notice": "Independent demo inspired by common EDI workflow patterns. Selected SNIP-like relational and situational rules execute; not affiliated with Edifecs, not licensed TR3 or certified SNIP 1–7, no actual adjudication."}, nil

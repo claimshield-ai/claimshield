@@ -24,3 +24,8 @@ test('unlocatable findings do not highlight unrelated lines',()=>{
   assert.equal(locateFinding({ruleId:'UNKNOWN',message:'Nothing specific'},s),null);
   assert.equal(locateFinding({segmentIndex:99,ruleId:'CLM',claimIndex:1},s),null);
 });
+test('duplicate findings point at the interchange and the duplicated claim',()=>{
+  const s=splitX12Segments(original+'CLM*PROFCLM002*100~LX*1~');
+  assert.equal(locateFinding({ruleId:'X12.DUPLICATE.INTERCHANGE',message:'Interchange already received: ISA13 000000001'},s).tag,'ISA');
+  assert.equal(locateFinding({ruleId:'CLAIM.DUPLICATE.EXACT',claimIndex:2},s).text,'CLM*PROFCLM002*100~');
+});

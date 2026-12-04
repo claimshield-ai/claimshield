@@ -175,6 +175,29 @@ def main():
                    {'edi': text, 'tenantId': rng.choice(['demo-payer', 'tenant-é']),
                     'priorClaimIds': rng.choice([[], ['CLAIM0001']])}, volatile=('audit.timestamp',))
 
+    # Duplicate registry: each engine keeps its own registry, so give each run a fresh
+    # tenant and replay the same sequence (record, resend, new envelope, rejected file).
+    run = f'{random.getrandbits(48):012x}'
+    professional = (args.samples / 'professional_837.edi').read_text(encoding='utf-8-sig')
+    new_envelope = professional.replace('*000000001*', '*000000777*').replace('IEA*1*000000001', 'IEA*1*000000777')
+    steps = [('record', professional, {}), ('check', professional, {}), ('check', new_envelope, {}),
+             ('record', new_envelope, {'maxCharge': 1}), ('record', professional.replace('MEM000001', 'MEM000002'), {}),
+             ('check', 'not x12', {}), ('bogus', professional, {})]
+    for n, (mode, text, extra) in enumerate(steps):
+        c.checks += 1
+        results = []
+        for engine, base in (('python', c.py), ('go', c.go)):
+            body = {'edi': text, 'claimType': '837P', 'duplicateCheck': mode,
+                    'tenantId': f'dedup-{run}-{engine}', **extra}
+            results.append(request(base, 'POST', '/api/v1/workflow/837/process', body))
+        (ps, pb), (gs, gb) = results
+        if ps != gs:
+            c.failures.append(f'duplicate step {n} {mode}: status {ps} (python) != {gs} (go)')
+        elif ps != 422:
+            diff = first_difference(pb, gb)
+            if diff:
+                c.failures.append(f'duplicate step {n} {mode}: {diff}')
+
     tenant = 'parity-tenant'
     for n, ts in enumerate(['2026-10-10T12:00:00Z', '2026-10-10T12:00:00.5+02:00', '2026-10-10 08:30:00-0500']):
         event = {'tenantId': tenant, 'eventType': 'API_ACCESS', 'timestamp': ts, 'principalId': 'svc',

@@ -73,7 +73,7 @@ func mustProcess(t *testing.T, edi, kind, profile string, prior []string, simula
 	if profile == "" {
 		profile = "generic"
 	}
-	r, err := ProcessBatch(edi, kind, "", profile, nil, prior, simulate)
+	r, err := ProcessBatch(edi, kind, "", profile, nil, prior, simulate, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestWorkflow(t *testing.T) {
 	if !found {
 		t.Error("duplicate claim id not flagged")
 	}
-	if _, err := ProcessBatch(strings.Repeat("x", 2_000_001), "", "", "generic", nil, nil, false); err != ErrPayloadTooLarge {
+	if _, err := ProcessBatch(strings.Repeat("x", 2_000_001), "", "", "generic", nil, nil, false, nil); err != ErrPayloadTooLarge {
 		t.Error("payload limit not enforced")
 	}
 }

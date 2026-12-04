@@ -253,6 +253,8 @@ format.
 | | `maxCharge` | Optional number ≥ 0 | 422 `greater_than_equal` |
 | | `priorClaimIds` | List of strings | 422 |
 | | `simulateHandoff` | Boolean, default `false` | 422 |
+| | `tenantId` | String, default `demo-payer`; scopes the duplicate registry | 422 `string_type` |
+| | `duplicateCheck` | `off` (default), `check` or `record` | 422 `literal_error` |
 | `telemetry/events` | `tenantId`, `eventType`, `timestamp`, `principalId`, `resourceId` | Required strings | 422 |
 | | `attributes` | Object, default `{}` | 422 |
 | `telemetry/events` (GET) | `tenantId` query | Required | 422 |
@@ -538,6 +540,54 @@ LX/SV1/SV2/SV3, then checks:
 | `LINE.CHARGE` | LINE | Line charge (SV102 / SV203 / SV302) missing, invalid or negative |
 
 Money is compared with exact decimals, never binary floating point, in both engines.
+
+#### Duplicate file and claim checks (`dedup.py` / `dedup.go`, `internal/registry`)
+
+Every claim in the workflow result carries a `fingerprint`: HMAC-SHA-256, keyed by
+`CLAIMSHIELD_DEDUP_KEY`, over a canonical JSON form of the claim's key fields:
+
+- claim type, billing provider NPI (2010AA), subscriber member ID (2010BA), patient name (2010CA) and date of birth
+- claim-level service or statement date, and CLM02 with trailing zeros removed (`150.00` → `150`)
+- each service line as service date, revenue code, procedure qualifier and code, **sorted** modifiers, units and charge; the lines are then sorted
+
+CLM01 is left out, because a resubmitted duplicate often has a new patient control
+number. Sorting lines and modifiers means reordering them does not hide a duplicate.
+The registry stores only the HMAC, never PHI.
+
+The `duplicateCheck` request field selects what happens:
+
+| Mode | Registry access | Recorded |
+|---|---|---|
+| `off` (default) | None. The registry file is not even opened | No |
+| `check` | Indexed lookups only | No |
+| `record` | Lookups and inserts in one `BEGIN IMMEDIATE` transaction, so two copies sent at the same moment cannot both pass | Only when the decision is not `REJECT`, so a corrected resubmission of a rejected file is not flagged |
+
+| Rule ID | Level | Status |
+|---|---|---|
+| `X12.DUPLICATE.INTERCHANGE` | INTERCHANGE | FAIL when the tenant already received ISA05:ISA06, ISA07:ISA08 and ISA13; PASS otherwise; NOT_EVALUATED without ISA13 |
+| `CLAIM.DUPLICATE.EXACT` | CLAIM | FAIL when the fingerprint was already received (names the earlier CLM01 and ISA13) or appears earlier in the same file; NOT_EVALUATED for CLM05-3 = `7` or `8` (replacement or void) |
+
+The response's `duplicateCheck` object reports `mode`, `interchange`,
+`duplicateInterchange`, `duplicateClaims` and `recorded`.
+
+The registry is a SQLite file at `CLAIMSHIELD_DEDUP_DB` (default
+`claimshield-dedup.sqlite` in the working folder), with tables `interchange_registry`
+and `claim_fingerprint`, both keyed by tenant. Both engines use the same schema. Each
+lookup is a primary-key or unique-index probe, so its cost does not grow noticeably
+with millions of rows; a file's claims are looked up in batches of 500. The Go engine
+uses `ncruces/go-sqlite3` (SQLite compiled to WebAssembly), so it still builds with
+`CGO_ENABLED=0`. `claim_fingerprint` keeps an integer `id` so a later sqlite-vec
+`vec0` table for near-duplicate search can share its rowid.
+
+In the dashboard, **Claims Intelligence → Duplicate file check** sets the mode
+(default Off) for tenant `demo-payer`, and the results show a duplicate-check summary.
+Interchange findings highlight the ISA segment and claim findings the CLM segment. Only
+files that pass every other check are recorded, so use a `*_cms_cgs_pass.edi` sample to
+see a resend rejected.
+
+Limits: these checks catch exact duplicates only. A claim with a changed date,
+modifier or charge gets a different fingerprint; near-duplicate search is the next
+phase. The default HMAC key is for demonstration only.
 
 ### 5.9 Telemetry validation
 

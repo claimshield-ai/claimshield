@@ -20,6 +20,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"claimshield/gorisk/internal/registry"
 	"claimshield/gorisk/internal/risk"
 )
 
@@ -45,6 +46,9 @@ type Server struct {
 	bundles        map[string]risk.M
 	latestByTenant map[string]risk.M
 	bundleByHash   map[string]string
+
+	registryMu sync.Mutex
+	registry   *registry.Registry
 }
 
 // New creates a server reading samples from samplesDir. A fresh software-only
@@ -291,11 +295,79 @@ func (s *Server) workflowProcess(r *http.Request) (any, error) {
 	if claimType != nil && *claimType != "837P" && *claimType != "837I" {
 		return nil, unprocessable("Current workflow supports 837P and 837I; dental is not implemented")
 	}
-	result, err := risk.ProcessBatch(edi, deref(claimType), deref(serviceDate), payer, maxCharge, prior, simulate)
+	tenant := b.str("tenantId", false, "demo-payer")
+	mode := b.literal("duplicateCheck", "off", "off", "check", "record")
+	if err := b.err(); err != nil {
+		return nil, err
+	}
+	process := func(lookup risk.DuplicateLookup) (risk.M, error) {
+		result, err := risk.ProcessBatch(edi, deref(claimType), deref(serviceDate), payer, maxCharge, prior, simulate, lookup)
+		if errors.Is(err, risk.ErrPayloadTooLarge) {
+			return nil, unprocessable(err.Error())
+		}
+		return result, err
+	}
+	if mode == "off" {
+		return process(nil)
+	}
+	reg, err := s.duplicateRegistry()
 	if err != nil {
-		return nil, unprocessable(err.Error())
+		return nil, err
+	}
+	if mode == "check" {
+		result, err := process(reg.Check(r.Context(), tenant))
+		if err == nil {
+			result["duplicateCheck"].(risk.M)["mode"] = mode
+		}
+		return result, err
+	}
+	tx, err := reg.Begin(r.Context(), tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() // no-op after Commit
+	result, err := process(tx)
+	if err != nil {
+		return nil, err
+	}
+	check := result["duplicateCheck"].(risk.M)
+	check["mode"] = mode
+	if result["decision"].(risk.M)["action"] != "REJECT" {
+		var claims []registry.ClaimRecord
+		for _, c := range result["claims"].([]any) {
+			claim := c.(risk.M)
+			if fp, ok := claim["fingerprint"].(string); ok {
+				claims = append(claims, registry.ClaimRecord{Fingerprint: fp, ClaimID: claim["claimId"].(string)})
+			}
+		}
+		if err := tx.Record(risk.InterchangeKeyOf(edi), result["payloadSha256"].(string), claims); err != nil {
+			return nil, err
+		}
+		check["recorded"] = true
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return result, nil
+}
+
+// duplicateRegistry opens the registry on first use, so requests with
+// duplicateCheck "off" never touch the disk.
+func (s *Server) duplicateRegistry() (*registry.Registry, error) {
+	s.registryMu.Lock()
+	defer s.registryMu.Unlock()
+	if s.registry == nil {
+		path := os.Getenv("CLAIMSHIELD_DEDUP_DB")
+		if path == "" {
+			path = "claimshield-dedup.sqlite"
+		}
+		reg, err := registry.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		s.registry = reg
+	}
+	return s.registry, nil
 }
 
 func (s *Server) assessTransaction(r *http.Request) (any, error) {

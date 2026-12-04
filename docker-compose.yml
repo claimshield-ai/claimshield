@@ -11,6 +11,7 @@ services:
       CLAIMSHIELD_SAMPLES_DIR: /samples
     volumes:
       - ./samples:/samples:ro
+      - dedup-python:/data
   dashboard:
     build:
       context: ./frontend
@@ -33,6 +34,7 @@ services:
       CLAIMSHIELD_ADDR: 0.0.0.0:8001
     volumes:
       - ./samples:/samples:ro
+      - dedup-go:/data
   dashboard-go:
     build:
       context: ./frontend
@@ -42,3 +44,8 @@ services:
       API_PROXY_TARGET: http://api-go:8001
     depends_on:
       - api-go
+
+# Duplicate registries persist across restarts.
+volumes:
+  dedup-python:
+  dedup-go:
